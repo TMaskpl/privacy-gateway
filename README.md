@@ -1,10 +1,14 @@
 # Privacy Gateway
 
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue) ![Docker](https://img.shields.io/badge/docker-ready-2496ED) ![CPU only](https://img.shields.io/badge/runtime-CPU%20only-lightgrey)
+
 Lokalna anonimizacja polskich danych osobowych **przed** wysłaniem tekstu do modelu zewnętrznego.
 Działa offline, w jednym kontenerze, z API i CLI. Dane wykrywa lokalnie (reguły z sumami kontrolnymi + lekki model NER),
 zamienia je na spójne tokeny (`OSOBA_001`, `PESEL_001`…), a odpowiedź modelu można odtworzyć do oryginału.
 
-> Status: v0.2 — rdzeń osobowy, profil `logs`, podgląd w przeglądarce i bramka zgodna z OpenAI API.
+> Status: v0.2 — rdzeń osobowy, profil `logs`, podgląd w przeglądarce, bramka zgodna z OpenAI API, opcjonalny weryfikator (drugi model), dziennik audytowy i blokada przy podejrzeniu.
+
+**Spis treści:** [Szybki start](#szybki-start-docker) · [Jak to działa](#jak-to-działa) · [Architektura i technologie](#architektura-i-technologie) · [Podgląd w przeglądarce](#podgląd-w-przeglądarce) · [Bramka OpenAI](#bramka-zgodna-z-openai-api) · [Weryfikator](#weryfikator-i-blokada-opcjonalne) · [Bezpieczeństwo](#bezpieczeństwo) · [Skuteczność i granice](#skuteczność-i-granice)
 
 English summary: a self-hosted container that detects Polish personal data (names, addresses, PESEL, NIP, IBAN, phone, e-mail)
 and, in the `logs` profile, IPs, MACs, hostnames, secrets and logins; replaces them with consistent tokens before text goes to
@@ -28,8 +32,9 @@ an external LLM, and restores the originals in the answer. Offline at runtime, C
 ## Szybki start (Docker)
 
 ```bash
-docker compose up -d --build          # buduje obraz, pobiera model z weryfikacją SHA-256
-curl -s localhost:8088/health         # {"status":"ok","ner":"on"}
+docker compose up -d --build          # buduje obraz, pobiera model z weryfikacją SHA-256 (pierwszy build trwa kilka minut)
+curl -s localhost:8088/health         # {"status":"ok","ner":"on","profile":"docs","verifier":"off"}
+open http://localhost:8088/           # podgląd w przeglądarce (macOS; na Linuksie: xdg-open)
 
 curl -s -X POST localhost:8088/anonymize -H 'content-type: application/json' \
   -d '{"text":"Jan Kowalski, PESEL 44051401359, tel. 600 100 200, ul. Kwiatowa 15/3, Katowice"}'
@@ -39,7 +44,12 @@ curl -s -X POST localhost:8088/restore -H 'content-type: application/json' \
   -d '{"text":"Skontaktuj się z OSOBA_001","session_id":"<session_id z poprzedniej odpowiedzi>"}'
 ```
 
-Port jest wystawiony tylko na `127.0.0.1`. Mapowanie token → oryginał leży **wyłącznie w pamięci** kontenera
+Port `8088` jest opublikowany na hoście od razu po `docker compose up`, więc podgląd działa w przeglądarce pod `http://localhost:8088/`.
+Domyślnie nasłuchuje tylko na `127.0.0.1` (usługa nie ma uwierzytelniania i przetwarza dane osobowe, więc nie wystawiamy jej do sieci bez Twojej decyzji).
+Aby udostępnić ją w sieci lokalnej, ustaw `PG_BIND=0.0.0.0` (np. `PG_BIND=0.0.0.0 docker compose up -d`) i postaw przed nią uwierzytelnianie (reverse proxy z logowaniem lub VPN). Przycisk kopiowania w podglądzie wymaga bezpiecznego kontekstu (`localhost` lub HTTPS), więc po zwykłym `http://adres-w-sieci:8088/` skopiujesz tekst ręcznie.
+Inny port: `PG_PORT=9000 docker compose up -d`.
+
+Mapowanie token → oryginał leży **wyłącznie w pamięci** kontenera
 (`PG_TTL`, domyślnie 3600 s od ostatniego użycia sesji). Kontener działa jako użytkownik nie-root, z systemem plików
 tylko do odczytu, bez uprawnień (`cap_drop: ALL`) i bez żadnych połączeń sieciowych w runtime.
 
@@ -67,6 +77,52 @@ ignore: [Hermes]        # słowa, których NER nie ma uznawać za osoby
 hosts: [srv-web, srv-db01] # zawsze HOST
 mask: [ProjektOrion]    # zawsze NAZWA
 ```
+
+## Jak to działa
+
+```mermaid
+flowchart LR
+  A[Aplikacja / n8n / człowiek] -->|tekst z danymi| R
+  subgraph GW[Privacy Gateway: Twój serwer, bez internetu]
+    direction TB
+    R[1. Reguły z sumami kontrolnymi] --> N[2. Model NER: imiona, nazwiska, adresy]
+    N --> M[3. Scalanie trafień i tokeny KATEGORIA_NNN]
+    M --> V[4. Weryfikator: drugi model + kontrola wzorców]
+  end
+  V -->|tekst z tokenami| C[Model zewnętrzny]
+  C -->|odpowiedź z tokenami| GW
+  GW -->|odtworzone dane| A
+```
+
+1. **Reguły** (`detectors/structured.py`, `detectors/logs.py`, `validators.py`): wyrażenia regularne rozpoznają kształt danych, a walidatory sprawdzają sumy kontrolne (PESEL, NIP, REGON, IBAN mod 97, Luhn, dowód). Numer ze złą sumą nie jest maskowany jako PESEL. Profil `logs` dodaje IP, MAC, hosty, sekrety i loginy.
+2. **Model NER** (`detectors/ner.py`): HerBERT PII w formacie ONNX (kwantyzowany), uruchamiany przez ONNX Runtime na CPU. Rozpoznaje imiona, nazwiska i adresy, których nie da się opisać regułą. Długie teksty są dzielone na okna; trafienia poniżej `PG_MIN_SCORE` są oznaczane jako niepewne.
+3. **Scalanie i tokeny** (`resolve.py`, `pseudonymize.py`, `sessions.py`): nakładające się trafienia są rozstrzygane według priorytetu, a każda wartość dostaje spójny token (`OSOBA_001`). Mapowanie token → oryginał jest tylko w pamięci, z ograniczonym czasem życia (`PG_TTL`).
+4. **Weryfikator** (`verifier.py`, `residue.py`, opcjonalny): drugi, niezależny model (piitier, Apache-2.0) i szeroka kontrola wzorców czytają tekst po anonimizacji. Wynik to ostrzeżenie albo, przy `PG_BLOCK_ON_RESIDUE=1`, odmowa wysyłki (HTTP 422).
+5. **Odtworzenie** (`/restore`, bramka OpenAI): tokeny w odpowiedzi modelu są zamieniane z powrotem na oryginały.
+
+## Architektura i technologie
+
+| Element | Technologia |
+|---|---|
+| API | Python 3.12, FastAPI, uvicorn (`api.py`, `gateway.py`) |
+| Wykrywanie danych strukturalnych | regex + walidatory sum kontrolnych |
+| Wykrywanie imion i adresów | HerBERT PII (CC-BY-4.0), ONNX Runtime, tokenizers |
+| Weryfikator | piitier (Apache-2.0), ONNX Runtime |
+| Konfiguracja | zmienne środowiskowe `PG_*` (tabela poniżej) |
+| Dziennik audytowy | pliki JSON lines `logs/YYYYMMDD.log` (`audit.py`) |
+| Kontener | `python:3.12-slim`, użytkownik nie-root, `read_only`, `cap_drop: ALL` |
+| Testy | pytest (ponad 200 testów), `node --test` dla przykładu n8n |
+
+Modele są pobierane w buildzie z przypiętą rewizją i weryfikacją SHA-256 (`scripts/fetch_models.py`); w runtime nie ma żadnych połączeń sieciowych poza adresem modelu zewnętrznego, jeśli skonfigurowałeś bramkę (`PG_UPSTREAM_URL`).
+
+## Bezpieczeństwo
+
+- **Fail-closed:** brak lub awaria modelu NER oznacza odmowę, nie przepuszczenie tekstu. Kontener bez modelu się nie uruchamia.
+- **Mapowanie tylko w pamięci**, kasowane po żądaniu bramki i po podglądzie; nie trafia do dziennika w trybie `masked`.
+- **Biała lista pól** zapytania do modelu, limity rozmiaru i głębokości, brak obsługi obrazów i plików (HTTP 400).
+- **Klucz API** modelu zewnętrznego jest przekazywany w nagłówku i nigdy nie jest zapisywany.
+- **Brak uwierzytelniania** w samej usłudze: nie wystawiaj jej publicznie, użyj reverse proxy z logowaniem albo VPN.
+- Zgłoszenia luk: biuro@tmask.pl.
 
 ## Podgląd w przeglądarce
 
@@ -116,6 +172,8 @@ Linia zawiera czas, endpoint, status, czas obsługi, adres klienta, raport wykry
 | `PG_LOG_DIR` | — | katalog dziennika audytowego (puste = wyłączony) |
 | `PG_LOG_CONTENT` | `full` | `full` (z oryginałami) lub `masked` (tylko tokeny) |
 | `PG_LOG_RETENTION_DAYS` | `30` | po ilu dniach usuwać stare pliki |
+| `PG_BIND` | `127.0.0.1` | adres nasłuchu na hoście; `0.0.0.0` udostępnia usługę w sieci (brak uwierzytelniania) |
+| `PG_PORT` | `8088` | port opublikowany na hoście |
 | `PG_VERIFIER` | `off` | `on` = drugi model sprawdza tekst po anonimizacji (obraz z `WITH_VERIFIER=1`) |
 | `PG_BLOCK_ON_RESIDUE` | `0` | `1` = przy podejrzeniu blokuje wysyłkę do modelu zewnętrznego (HTTP 422) |
 | `PG_NER` | `on` | `off` = tylko reguły (bez imion, nazwisk, adresów); musi być wybrane jawnie |
@@ -140,8 +198,8 @@ pg anonymize raport.log --no-ner        # tylko reguły
 
 ## Zmierzone zasoby (Docker, Apple Silicon)
 
-- Rozmiar obrazu: 673 MB.
-- RAM kontenera w spoczynku z załadowanym modelem: ok. 254 MiB.
+- Rozmiar obrazu: 673 MB (ok. 1 GB z weryfikatorem).
+- RAM kontenera w spoczynku z załadowanym modelem: ok. 254 MiB (ok. 810 MiB z weryfikatorem, zmierzone na serwerze).
 - Czas wykrywania: kilka milisekund na krótką linię (CPU).
 
 ## Skuteczność i granice

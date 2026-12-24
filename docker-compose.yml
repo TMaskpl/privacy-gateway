@@ -6,7 +6,7 @@ services:
         WITH_VERIFIER: "${WITH_VERIFIER:-0}"   # 1 = pobierz drugi model (weryfikator)
     image: privacy-gateway:dev
     ports:
-      - "127.0.0.1:${PG_PORT:-8088}:8088"
+      - "${PG_BIND:-127.0.0.1}:${PG_PORT:-8088}:8088"   # PG_BIND=0.0.0.0 udostępnia usługę w sieci (brak uwierzytelniania!)
     environment:
       PG_NER: "on"
       PG_PROFILE: "${PG_PROFILE:-docs}"
