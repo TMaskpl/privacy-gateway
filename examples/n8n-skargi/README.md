@@ -1,6 +1,6 @@
 # Skargi: szkic odpowiedzi z AI przez Privacy Gateway (n8n + Gmail + Claude)
 
-Scenariusz: osoba obsługująca skargi dostaje kilkadziesiąt maili dziennie. Automat czyta mail, **anonimizuje go lokalnie**, prosi model Claude Haiku o kategorię, pilność i szkic odpowiedzi, odtwarza dane i zapisuje **szkic** w Gmailu. Człowiek sprawdza i wysyła.
+Scenariusz: osoba obsługująca skargi dostaje kilkadziesiąt maili dziennie. Automat czyta mail, **anonimizuje go lokalnie**, prosi model Claude Haiku o kategorię, pilność i szkic odpowiedzi, odtwarza dane i zapisuje **szkic** w Gmailu oraz drugi, wewnętrzny szkic **[KONTROLA]**. Człowiek sprawdza i wysyła.
 
 ```text
 Gmail (etykieta „Skargi-test”) → n8n → Privacy Gateway → Claude (tylko tokeny) → bramka odtwarza dane → szkic w Gmailu
@@ -18,6 +18,11 @@ Gmail (etykieta „Skargi-test”) → n8n → Privacy Gateway → Claude (tylko
 3. **n8n, credentiale:** *Header Auth* o nazwie „Klucz Anthropic”: Name = `Authorization`, Value = `Bearer <klucz API Anthropic>` (wpisujesz Ty). *Gmail OAuth2* z uprawnieniem do odczytu i tworzenia szkiców.
 4. **Import** `workflow-skargi.json`. W węźle „Nowa skarga (etykieta)” wybierz etykietę `Skargi-test` i credential Gmail, w „Claude przez Privacy Gateway” credential „Klucz Anthropic”, w „Zapisz szkic w Gmailu” credential Gmail. Zapisz i opublikuj (Publish).
 5. **Test:** wyślij do skrzynki 5–6 syntetycznych skarg (PESEL, adres, telefon, groźba sądu, mail z załącznikiem). W ciągu minuty w Szkicach pojawią się odpowiedzi.
+
+## Szkic kontrolny: co poszło do modelu
+Obok szkicu odpowiedzi powstaje szkic `[KONTROLA] <temat>` adresowany do tej samej skrzynki. Zawiera: ile i czego zamaskowano (np. `OSOBA 2, PESEL 1 (3 oznaczeń)`), **dokładny tekst wysłany do modelu** (same tokeny), wynik niezależnej kontroli oraz kategorię i pilność z modelu. Kontrolę wykonuje bramka drugi raz, prostymi szerokimi wzorcami (e-mail, IBAN, ciągi min. 9 cyfr), niezależnie od modelu NER. Gdy coś znajdzie, w kontroli jest `⚠ UWAGA` z fragmentem, a szkic odpowiedzi dostaje baner „DO CZŁOWIEKA”. Kontrola tylko informuje i niczego nie blokuje (możliwe fałszywe alarmy, np. długi numer zamówienia).
+
+Dlaczego osobny **szkic**, a nie wysłany mail: mail do samego siebie trafiłby do INBOX i mógłby zostać przetworzony przez inne automaty czytające skrzynkę. Informacje techniczne nie są też w szkicu odpowiedzi, bo ten wychodzi do klienta. Bramka dodaje ten blok do odpowiedzi tylko, gdy żądanie ma nagłówek `X-PG-Debug: 1` (ustawiony w węźle HTTP).
 
 ## Zabezpieczenia w workflow
 - Szkic, nie wysyłka. Maile z groźbą prawną, załącznikiem lub niejasne dostają baner **⚠ DO CZŁOWIEKA** na górze szkicu.

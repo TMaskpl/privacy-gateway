@@ -86,6 +86,7 @@ curl -s localhost:8088/v1/chat/completions -H "Authorization: Bearer $OPENAI_API
 
 Bramka anonimizuje wszystkie teksty w żądaniu (`messages`, w tym `name` i argumenty wywołań narzędzi, oraz `tools`, `metadata`,
 `prediction`, `stop`, `response_format`, `user` i klucze słowników), wysyła do upstream i odtwarza tokeny w odpowiedzi.
+Z nagłówkiem `X-PG-Debug: 1` odpowiedź zawiera dodatkowo blok `privacy_gateway` (raport wykryć, wysłane wiadomości, wynik niezależnej kontroli resztek).
 Pola spoza listy znanych pól dają HTTP 400 `unsupported_field`. Sesja z oryginałami jest kasowana po każdym żądaniu. Klucz API przechodzi w nagłówku i nie jest zapisywany. **To jedyny tryb, w którym
 kontener łączy się z siecią.** Ograniczenia: brak strumieniowania (`stream=true` → HTTP 400), obrazy, audio i pliki dają HTTP 400
 `binary_content_not_supported` (świadomie przepuścisz je przez `PG_ALLOW_BINARY=1`, wtedy nie są analizowane), błąd anonimizacji lub NER blokuje wysyłkę (HTTP 503), błąd upstream daje HTTP 502.

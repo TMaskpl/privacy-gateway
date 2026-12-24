@@ -1,5 +1,5 @@
 const test = require('node:test'); const assert = require('node:assert');
-const { cleanBody, hasAttachments, parseModel, composeDraft } = require('./lib.js');
+const { cleanBody, hasAttachments, parseModel, composeDraft, composeControl } = require('./lib.js');
 test('ucina cytowaną historię i linie z >', () => {
   const t = 'Dzień dobry,\nproszę o zwrot.\nPozdrawiam\nJan\n\nW dniu 3 grudnia 2026 Firma napisał:\n> stara wiadomość\n> druga';
   assert.equal(cleanBody(t), 'Dzień dobry,\nproszę o zwrot.\nPozdrawiam\nJan');
@@ -22,4 +22,23 @@ test('baner DO CZŁOWIEKA przy fladze lub załącznikach', () => {
   assert.match(composeDraft(p, false, 'Z poważaniem'), /^⚠ DO CZŁOWIEKA: groźba sądu/);
   assert.match(composeDraft({ ...p, do_czlowieka: false }, true, 'S'), /załączniki/);
   assert.doesNotMatch(composeDraft({ ...p, do_czlowieka: false }, false, 'S'), /DO CZŁOWIEKA/);
+});
+
+const P = { kategoria: 'reklamacja', pilnosc: 'wysoka', do_czlowieka: false, powod: '', szkic: 'Treść' };
+test('szkic nie zawiera już dopisku technicznego', () => assert.doesNotMatch(composeDraft(P, false, 'Podpis', []), /wygenerowany automatycznie|Kategoria:/));
+test('ostrzeżenie kontroli dodaje baner w szkicu', () =>
+  assert.match(composeDraft(P, false, 'S', [{ kind: 'e-mail', context: 'x@y.pl' }]), /^⚠ DO CZŁOWIEKA: .*kontrola anonimizacji/));
+test('mail kontrolny: liczby, tekst wysłany, czysta kontrola', () => {
+  const c = composeControl(P, { report: { OSOBA: 2, PESEL: 1 }, residue: [],
+    sent: [{ role: 'system', content: 'prompt' }, { role: 'user', content: 'Temat: x\n\nOSOBA_001 PESEL_001' }] }, false);
+  assert.match(c, /OSOBA 2, PESEL 1 \(3 oznaczeń\)/); assert.match(c, /✅ Kontrola niezależna/);
+  assert.match(c, /OSOBA_001 PESEL_001/); assert.doesNotMatch(c, /prompt/); assert.match(c, /nie wysyłaj jej klientowi/);
+});
+test('mail kontrolny: ostrzeżenie z kontekstem i załączniki', () => {
+  const c = composeControl(P, { report: {}, residue: [{ kind: 'ciąg cyfr', context: 'tel 601234567 ok' }], sent: [] }, true);
+  assert.match(c, /⚠ UWAGA/); assert.match(c, /ciąg cyfr: „tel 601234567 ok”/); assert.match(c, /nic nie wykryto/); assert.match(c, /Załączniki/);
+});
+test('mail kontrolny: części tekstowe w content jako lista', () => {
+  const c = composeControl(P, { report: {}, residue: [], sent: [{ role: 'user', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] }] }, false);
+  assert.match(c, /A\nB/);
 });

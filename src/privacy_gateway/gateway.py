@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from privacy_gateway.engine import InputTooLarge
+from privacy_gateway.residue import find_residue
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -104,6 +105,7 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
         try:
             total = 0
             report: dict[str, int] = {}
+            residue: list[dict[str, str]] = []
 
             def anon(s: str) -> str:
                 nonlocal total
@@ -113,6 +115,7 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
                 r = engine.anonymize(s, sid)
                 for k, v in r.report.items():
                     report[k] = report.get(k, 0) + v
+                residue.extend(find_residue(r.text))
                 return r.text
 
             try:
@@ -120,6 +123,7 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
             except BadRequest as exc:
                 return done(_err(400, exc.detail), exc.detail)
             ev["report"] = report
+            ev["residue"] = residue
             ev["sent_upstream"] = safe
             headers = {"content-type": "application/json"}
             if auth := request.headers.get("authorization"):
@@ -136,6 +140,9 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
             ev["upstream_reply"] = data
             if isinstance(data, dict) and "choices" in data:
                 data = {**data, "choices": _walk(data["choices"], lambda s: engine.restore(s, sid), True)}
+            if request.headers.get("x-pg-debug") == "1" and isinstance(data, dict):
+                # blok dla obsługi (np. mail kontrolny w n8n): co zamaskowano, co poszło do modelu, czy coś zostało
+                data["privacy_gateway"] = {"report": report, "sent": safe.get("messages"), "residue": residue}
             ev["returned_restored"] = data
             return done(JSONResponse(data))
         finally:

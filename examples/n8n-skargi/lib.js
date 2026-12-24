@@ -24,12 +24,32 @@ function parseModel(content) {
   return { kategoria: String(o.kategoria || ''), pilnosc: String(o.pilnosc || ''), do_czlowieka: o.do_czlowieka !== false,
            powod: String(o.powod || ''), szkic: String(o.szkic || '') };
 }
-function composeDraft(parsed, attachments, signature) {
-  const flag = parsed.do_czlowieka || attachments || !parsed.szkic;
+function composeDraft(parsed, attachments, signature, residue) {
+  const flag = parsed.do_czlowieka || attachments || !parsed.szkic || (residue && residue.length > 0);
   const reasons = [];
   if (parsed.do_czlowieka) reasons.push(parsed.powod || 'model prosi o decyzję człowieka');
   if (attachments) reasons.push('mail ma załączniki (nie były analizowane ani wysyłane do modelu)');
+  if (residue && residue.length) reasons.push('kontrola anonimizacji zgłosiła podejrzane fragmenty (zob. wiadomość [KONTROLA])');
   const banner = flag ? `⚠ DO CZŁOWIEKA: ${reasons.join('; ')}\n— — —\n\n` : '';
-  return `${banner}${parsed.szkic}\n\n${signature}\n\n[Szkic wygenerowany automatycznie. Kategoria: ${parsed.kategoria}, pilność: ${parsed.pilnosc}. Sprawdź przed wysłaniem.]`;
+  return `${banner}${parsed.szkic}\n\n${signature}`;
 }
-module.exports = { cleanBody, hasAttachments, parseModel, composeDraft };
+function flattenSent(messages) {
+  const text = (c) => typeof c === 'string' ? c
+    : Array.isArray(c) ? c.map((p) => (p && p.text) || '').filter(Boolean).join('\n') : '';
+  return (messages || []).filter((m) => m.role === 'user').map((m) => text(m.content)).join('\n---\n');
+}
+function composeControl(parsed, pg, attachments) {
+  pg = pg || {};
+  const entries = Object.entries(pg.report || {});
+  const total = entries.reduce((n, [, v]) => n + v, 0);
+  const counts = entries.length ? entries.map(([k, v]) => `${k} ${v}`).join(', ') + ` (${total} oznaczeń)` : 'nic nie wykryto';
+  const residue = pg.residue || [];
+  const check = residue.length
+    ? '⚠ UWAGA: w tekście wysłanym do modelu zostały podejrzane fragmenty:\n' + residue.map((r) => `  - ${r.kind}: „${r.context}”`).join('\n')
+    : '✅ Kontrola niezależna: w tekście wysłanym do modelu nie ma wzorców e-mail, IBAN ani długich ciągów cyfr.';
+  const att = attachments ? '\nZałączniki: mail je miał, nie były analizowane ani wysyłane do modelu.\n' : '';
+  return `Zamaskowano: ${counts}\n${check}\n${att}\nDo modelu zewnętrznego wysłano:\n${flattenSent(pg.sent)}\n\n` +
+    `Model zwrócił: kategoria „${parsed.kategoria}”, pilność „${parsed.pilnosc}”, do człowieka: ${parsed.do_czlowieka ? 'tak' : 'nie'}` +
+    `${parsed.powod ? ' (' + parsed.powod + ')' : ''}.\n\nTa wiadomość jest wewnętrzna: nie wysyłaj jej klientowi.`;
+}
+module.exports = { cleanBody, hasAttachments, parseModel, composeDraft, composeControl, flattenSent };
