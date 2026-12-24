@@ -27,6 +27,12 @@ return [{{ json: {{ to: src.from, subject: 'Re: ' + src.subject, threadId: src.t
   controlTo: src.mailbox, controlSubject: '[KONTROLA] ' + src.subject,
   controlMessage: composeControl(parsed, pg, src.attachments) }} }}];
 """
+held = lib + """
+const src = $('Przygotuj').item.json;
+const reason = ($json.error && ($json.error.message || $json.error)) || '';
+return [{ json: { to: src.mailbox, subject: '[WSTRZYMANO] ' + src.subject,
+  message: composeHeld(src, typeof reason === 'string' ? reason : JSON.stringify(reason)) } }];
+"""
 body = ("={{ JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 800, messages: ["
         "{ role: 'system', content: $json.system }, "
         "{ role: 'user', content: 'Temat: ' + $json.subject + '\\n\\n' + $json.body } ] }) }}")
@@ -40,7 +46,8 @@ wf = {"name": "Skargi — szkic odpowiedzi (test, Privacy Gateway)", "nodes": [
    "parameters": {"method": "POST", "url": "http://privacy-gateway:8088/v1/chat/completions",
                   "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth",
                   "sendHeaders": True, "headerParameters": {"parameters": [{"name": "X-PG-Debug", "value": "1"}]},
-                  "sendBody": True, "specifyBody": "json", "jsonBody": body, "options": {"timeout": 90000}}},
+                  "sendBody": True, "specifyBody": "json", "jsonBody": body, "options": {"timeout": 90000}},
+   "onError": "continueErrorOutput"},
   {"id": "n4", "name": "Złóż szkic", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [780, 0],
    "parameters": {"jsCode": draft}},
   {"id": "n5", "name": "Zapisz szkic w Gmailu", "type": "n8n-nodes-base.gmail", "typeVersion": 2.1, "position": [1040, 0],
@@ -49,10 +56,17 @@ wf = {"name": "Skargi — szkic odpowiedzi (test, Privacy Gateway)", "nodes": [
   {"id": "n6", "name": "Zapisz szkic kontrolny", "type": "n8n-nodes-base.gmail", "typeVersion": 2.1, "position": [1300, 0],
    "parameters": {"resource": "draft", "operation": "create", "subject": "={{ $('Złóż szkic').item.json.controlSubject }}",
                   "emailType": "text", "message": "={{ $('Złóż szkic').item.json.controlMessage }}",
-                  "options": {"sendTo": "={{ $('Złóż szkic').item.json.controlTo }}"}}}],
+                  "options": {"sendTo": "={{ $('Złóż szkic').item.json.controlTo }}"}}},
+  {"id": "n7", "name": "Złóż szkic wstrzymania", "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [780, 260],
+   "parameters": {"jsCode": held}},
+  {"id": "n8", "name": "Zapisz szkic wstrzymania", "type": "n8n-nodes-base.gmail", "typeVersion": 2.1, "position": [1040, 260],
+   "parameters": {"resource": "draft", "operation": "create", "subject": "={{ $json.subject }}", "emailType": "text",
+                  "message": "={{ $json.message }}", "options": {"sendTo": "={{ $json.to }}"}}}],
   "connections": {"Nowa skarga (etykieta)": {"main": [[{"node": "Przygotuj", "type": "main", "index": 0}]]},
                   "Przygotuj": {"main": [[{"node": "Claude przez Privacy Gateway", "type": "main", "index": 0}]]},
-                  "Claude przez Privacy Gateway": {"main": [[{"node": "Złóż szkic", "type": "main", "index": 0}]]},
+                  "Claude przez Privacy Gateway": {"main": [[{"node": "Złóż szkic", "type": "main", "index": 0}],
+                                                            [{"node": "Złóż szkic wstrzymania", "type": "main", "index": 0}]]},
+                  "Złóż szkic wstrzymania": {"main": [[{"node": "Zapisz szkic wstrzymania", "type": "main", "index": 0}]]},
                   "Złóż szkic": {"main": [[{"node": "Zapisz szkic w Gmailu", "type": "main", "index": 0}]]},
                   "Zapisz szkic w Gmailu": {"main": [[{"node": "Zapisz szkic kontrolny", "type": "main", "index": 0}]]}},
   "settings": {"executionOrder": "v1", "saveDataSuccessExecution": "none", "saveDataErrorExecution": "none",

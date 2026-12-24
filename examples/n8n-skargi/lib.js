@@ -52,4 +52,19 @@ function composeControl(parsed, pg, attachments) {
     `Model zwrócił: kategoria „${parsed.kategoria}”, pilność „${parsed.pilnosc}”, do człowieka: ${parsed.do_czlowieka ? 'tak' : 'nie'}` +
     `${parsed.powod ? ' (' + parsed.powod + ')' : ''}.\n\nTa wiadomość jest wewnętrzna: nie wysyłaj jej klientowi.`;
 }
-module.exports = { cleanBody, hasAttachments, parseModel, composeDraft, composeControl, flattenSent };
+function composeHeld(src, reason) {
+  return [
+    '⏸ WSTRZYMANO: bramka nie wysłała tej wiadomości do AI.',
+    'Powód: ' + (reason || 'wykryto możliwe dane osobowe po anonimizacji lub błąd bramki'),
+    '',
+    'Nic nie zostało wysłane do AI i nie powstał szkic odpowiedzi. Odpowiedz ręcznie.',
+    '',
+    'Od: ' + (src.from || '(brak)'),
+    'Temat: ' + (src.subject || '(brak)'),
+    src.attachments ? 'Uwaga: wiadomość ma załącznik.' : '',
+    '',
+    'Treść wiadomości klienta jest w oryginalnym mailu. Ta wiadomość jest wewnętrzna: nie wysyłaj jej klientowi.'
+  ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+}
+
+module.exports = { composeHeld, cleanBody, hasAttachments, parseModel, composeDraft, composeControl, flattenSent };

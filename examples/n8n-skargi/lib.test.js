@@ -1,5 +1,5 @@
 const test = require('node:test'); const assert = require('node:assert');
-const { cleanBody, hasAttachments, parseModel, composeDraft, composeControl } = require('./lib.js');
+const { cleanBody, hasAttachments, parseModel, composeDraft, composeControl, composeHeld } = require('./lib.js');
 test('ucina cytowaną historię i linie z >', () => {
   const t = 'Dzień dobry,\nproszę o zwrot.\nPozdrawiam\nJan\n\nW dniu 3 grudnia 2026 Firma napisał:\n> stara wiadomość\n> druga';
   assert.equal(cleanBody(t), 'Dzień dobry,\nproszę o zwrot.\nPozdrawiam\nJan');
@@ -41,4 +41,19 @@ test('mail kontrolny: ostrzeżenie z kontekstem i załączniki', () => {
 test('mail kontrolny: części tekstowe w content jako lista', () => {
   const c = composeControl(P, { report: {}, residue: [], sent: [{ role: 'user', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] }] }, false);
   assert.match(c, /A\nB/);
+});
+
+test('szkic wstrzymania: powód, nadawca i temat, bez treści maila klienta', () => {
+  const m = composeHeld({ from: 'klient@example.com', subject: 'Reklamacja 4416', attachments: false }, 'Request failed with status code 422');
+  assert.match(m, /WSTRZYMANO/);
+  assert.match(m, /klient@example\.com/);
+  assert.match(m, /Reklamacja 4416/);
+  assert.match(m, /nic nie zosta[łl]o wys[łl]ane do AI/i);
+  assert.match(m, /odpowiedz r[ęe]cznie/i);
+});
+
+test('szkic wstrzymania: błąd inny niż blokada też wstrzymuje i jest opisany', () => {
+  const m = composeHeld({ from: 'a@b.pl', subject: 'x', attachments: true }, 'connect ECONNREFUSED');
+  assert.match(m, /ECONNREFUSED/);
+  assert.match(m, /za[łl][ąa]cznik/i);
 });

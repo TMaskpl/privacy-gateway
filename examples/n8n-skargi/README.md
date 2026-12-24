@@ -34,3 +34,7 @@ Dlaczego osobny **szkic**, a nie wysłany mail: mail do samego siebie trafiłby 
 
 ## Granice
 Pseudonimizacja nie jest anonimizacją w rozumieniu RODO: potrzebna umowa powierzenia z dostawcą modelu i wpis w rejestrze czynności. Przed produkcją sprawdź 30–50 prawdziwych skarg i dodaj nazwy firm i produktów do słownika bramki. Szkic czyta zawsze człowiek.
+
+## Wstrzymanie przy podejrzeniu (blokada)
+
+Gdy bramka działa z `PG_BLOCK_ON_RESIDUE=1` i kontrola wykryje resztkę danych osobowych, zwraca HTTP 422 `residue_detected` i nic nie wysyła do modelu. Węzeł „Claude przez Privacy Gateway” ma ustawione „przy błędzie: wyjście błędu”, więc workflow tworzy wewnętrzny szkic `[WSTRZYMANO] <temat>` (od kogo, temat, powód) zamiast odpowiedzi. Ta sama gałąź łapie też inne błędy bramki (np. brak połączenia), więc żaden mail nie ginie po cichu. Domyślnie blokada jest wyłączona (`0`): bramka tylko informuje w szkicu `[KONTROLA]`.
