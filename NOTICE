@@ -6,6 +6,10 @@ Model NER (pobierany osobno w buildzie, nie jest częścią repozytorium):
   Model bazowy: pczarnik/herbert-base-ner; dane: clarin-pl/kpwr-ner oraz dane syntetyczne.
   Zmiany: użycie wariantu skwantyzowanego ONNX bez modyfikacji wag.
 
+Weryfikator (opcjonalny, pobierany osobno w buildzie przy WITH_VERIFIER=1):
+  piitier — emgiezet/piitier (model_int8.onnx), licencja Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+  Użycie bez modyfikacji wag.
+
 Biblioteki instalowane do obrazu (każda na swojej licencji, pełne teksty w pakietach):
   onnxruntime (MIT), tokenizers (Apache-2.0), numpy (BSD-3-Clause), fastapi (MIT), pydantic (MIT),
   uvicorn (BSD-3-Clause), httpx (BSD-3-Clause), PyYAML (MIT), huggingface_hub (Apache-2.0),

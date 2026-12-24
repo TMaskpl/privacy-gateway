@@ -91,6 +91,10 @@ Pola spoza listy znanych pól dają HTTP 400 `unsupported_field`. Sesja z orygin
 kontener łączy się z siecią.** Ograniczenia: brak strumieniowania (`stream=true` → HTTP 400), obrazy, audio i pliki dają HTTP 400
 `binary_content_not_supported` (świadomie przepuścisz je przez `PG_ALLOW_BINARY=1`, wtedy nie są analizowane), błąd anonimizacji lub NER blokuje wysyłkę (HTTP 503), błąd upstream daje HTTP 502.
 
+## Weryfikator i blokada (opcjonalne)
+
+Drugi, niezależny model NER (piitier, Apache-2.0, ok. 310 MB) czyta tekst **po anonimizacji**. Jeśli znajdzie w nim osobę, adres lub identyfikator, to znaczy, że reguły i HerBERT coś przeoczyły. Włączenie: zbuduj obraz z `WITH_VERIFIER=1` i ustaw `PG_VERIFIER=on`. Podejrzenia trafiają do bloku kontroli (`residue`) razem z prostą kontrolą wzorców (e-mail, IBAN, długie ciągi cyfr). Domyślnie bramka **tylko informuje**. Z `PG_BLOCK_ON_RESIDUE=1` przy podejrzeniu zwraca HTTP 422 `residue_detected` i **nic nie wysyła do modelu zewnętrznego**. Na korpusie syntetycznym weryfikator zgłasza resztki w 99% przypadków, gdy HerBERT jest wyłączony, i fałszywy alarm w ok. 4% poprawnie zamaskowanych próbek (wynik zawyżony: dane syntetyczne). Kosztuje ok. 17 ms na wiadomość i ok. 0,5 GB RAM.
+
 ## Dziennik audytowy (opcjonalny)
 
 Gdy ustawisz `PG_LOG_DIR`, bramka zapisuje po jednej linii JSON na zdarzenie do pliku `YYYYMMDD.log` (w compose katalog `./logs` na hoście).
@@ -112,6 +116,8 @@ Linia zawiera czas, endpoint, status, czas obsługi, adres klienta, raport wykry
 | `PG_LOG_DIR` | — | katalog dziennika audytowego (puste = wyłączony) |
 | `PG_LOG_CONTENT` | `full` | `full` (z oryginałami) lub `masked` (tylko tokeny) |
 | `PG_LOG_RETENTION_DAYS` | `30` | po ilu dniach usuwać stare pliki |
+| `PG_VERIFIER` | `off` | `on` = drugi model sprawdza tekst po anonimizacji (obraz z `WITH_VERIFIER=1`) |
+| `PG_BLOCK_ON_RESIDUE` | `0` | `1` = przy podejrzeniu blokuje wysyłkę do modelu zewnętrznego (HTTP 422) |
 | `PG_NER` | `on` | `off` = tylko reguły (bez imion, nazwisk, adresów); musi być wybrane jawnie |
 | `PG_MODEL_DIR` | `models/herbert-pii` (w obrazie `/models/herbert-pii`) | katalog z wagami |
 | `PG_TTL` | `3600` | czas życia sesji w sekundach |

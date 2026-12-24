@@ -43,7 +43,7 @@ def test_anonymize_unknown_session_404():
 
 
 def test_health():
-    assert client().get("/health").json() == {"status": "ok", "ner": "off", "profile": "docs"}
+    assert client().get("/health").json() == {"status": "ok", "ner": "off", "profile": "docs", "verifier": "off"}
 
 
 def test_too_large_413_and_no_echo():

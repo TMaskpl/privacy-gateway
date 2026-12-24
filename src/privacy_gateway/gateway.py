@@ -71,7 +71,7 @@ def _err(status: int, detail: str) -> JSONResponse:
 
 
 def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.Client] | None = None,
-                          allow_binary: bool = False) -> APIRouter:
+                          allow_binary: bool = False, block_on_residue: bool = False) -> APIRouter:
     router = APIRouter()
     base = (upstream_url or "").rstrip("/")
     if base.endswith("/v1"):
@@ -106,6 +106,7 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
             total = 0
             report: dict[str, int] = {}
             residue: list[dict[str, str]] = []
+            sent_texts: list[str] = []
 
             def anon(s: str) -> str:
                 nonlocal total
@@ -116,14 +117,20 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
                 for k, v in r.report.items():
                     report[k] = report.get(k, 0) + v
                 residue.extend(find_residue(r.text))
+                sent_texts.append(r.text)
                 return r.text
 
             try:
                 safe = _walk(payload, anon, allow_binary)
             except BadRequest as exc:
                 return done(_err(400, exc.detail), exc.detail)
+            for issue in engine.verify("\n".join(sent_texts)):  # jedno wywołanie drugiego modelu na całe żądanie
+                if issue not in residue:
+                    residue.append(issue)
             ev["report"] = report
             ev["residue"] = residue
+            if block_on_residue and residue:
+                return done(_err(422, "residue_detected"), "residue_detected")  # nic nie wychodzi do modelu zewnętrznego
             ev["sent_upstream"] = safe
             headers = {"content-type": "application/json"}
             if auth := request.headers.get("authorization"):

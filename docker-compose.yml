@@ -1,6 +1,9 @@
 services:
   privacy-gateway:
-    build: .
+    build:
+      context: .
+      args:
+        WITH_VERIFIER: "${WITH_VERIFIER:-0}"   # 1 = pobierz drugi model (weryfikator)
     image: privacy-gateway:dev
     ports:
       - "127.0.0.1:${PG_PORT:-8088}:8088"
@@ -9,6 +12,8 @@ services:
       PG_PROFILE: "${PG_PROFILE:-docs}"
       PG_UPSTREAM_URL: "${PG_UPSTREAM_URL:-}"
       PG_MIN_SCORE: "${PG_MIN_SCORE:-0.9}"
+      PG_VERIFIER: "${PG_VERIFIER:-off}"            # on = drugi model czyta tekst po anonimizacji (wymaga WITH_VERIFIER=1)
+      PG_BLOCK_ON_RESIDUE: "${PG_BLOCK_ON_RESIDUE:-0}"  # 1 = przy podejrzeniu nic nie idzie do modelu zewnętrznego (HTTP 422)
       PG_TTL: "3600"
       PG_MAX_CHARS: "200000"
       TZ: "Europe/Warsaw"

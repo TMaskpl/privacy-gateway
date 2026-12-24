@@ -11,6 +11,7 @@ from privacy_gateway.detectors.logs import detect_dictionary, detect_logs
 from privacy_gateway.detectors.structured import detect_structured
 from privacy_gateway.pseudonymize import pseudonymize, restore
 from privacy_gateway.resolve import resolve
+from privacy_gateway.verifier import Verifier
 from privacy_gateway.sessions import SessionStore
 from privacy_gateway.stoplist import Dictionary, load_dictionary
 from privacy_gateway.types import Span
@@ -33,7 +34,8 @@ class Engine:
     PROFILES = ("docs", "logs")
 
     def __init__(self, ner: NerDetector | None, store: SessionStore, max_chars: int = 200_000,
-                 profile: str = "docs", dictionary: Dictionary | None = None, min_score: float = 0.9) -> None:
+                 profile: str = "docs", dictionary: Dictionary | None = None, min_score: float = 0.9,
+                 verifier: "Verifier | None" = None) -> None:
         if profile not in self.PROFILES:
             raise ValueError("invalid_profile")
         self._ner = ner
@@ -42,14 +44,23 @@ class Engine:
         self.profile = profile
         self.min_score = min_score
         self._dict = dictionary or Dictionary()
+        self._verifier = verifier
 
     @property
     def max_chars(self) -> int:
         return self._max
 
     @property
+    def verifier_enabled(self) -> bool:
+        return self._verifier is not None
+
+    @property
     def ner_enabled(self) -> bool:
         return self._ner is not None
+
+    def verify(self, text: str) -> list[dict[str, str]]:
+        """Drugi model czyta tekst po anonimizacji; puste, gdy weryfikator wyłączony."""
+        return self._verifier.verify(text) if self._verifier else []
 
     def detect(self, text: str) -> list[Span]:
         """Rozstrzygnięte trafienia (reguły + NER) bez zamiany tekstu i bez sesji."""
@@ -93,6 +104,9 @@ class Engine:
             raise ValueError("invalid_profile")
         if env.get("PG_NER", "on").lower() != "off":
             ner = NerDetector(Path(env.get("PG_MODEL_DIR", "models/herbert-pii")), dictionary.ignore)
+        verifier = None
+        if env.get("PG_VERIFIER", "off").lower() == "on":
+            verifier = Verifier(Path(env.get("PG_VERIFIER_DIR", "models/piitier")), dictionary.ignore)
         store = SessionStore(ttl_s=int(env.get("PG_TTL", "3600")), max_sessions=int(env.get("PG_MAX_SESSIONS", "1000")))
         return cls(ner, store, int(env.get("PG_MAX_CHARS", "200000")), profile, dictionary,
-                   float(env.get("PG_MIN_SCORE", "0.9")))
+                   float(env.get("PG_MIN_SCORE", "0.9")), verifier)

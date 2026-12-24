@@ -79,7 +79,8 @@ def _err(status: int, detail: str) -> JSONResponse:
 
 
 def create_app(engine: Engine | None = None, upstream_url: str | None = None, http_client_factory=None,
-               allow_binary: bool | None = None, audit: AuditLog | None = None) -> FastAPI:
+               allow_binary: bool | None = None, audit: AuditLog | None = None,
+               block_on_residue: bool | None = None) -> FastAPI:
     """Bez przekazanego silnika buduje go ze zmiennych środowiskowych przy starcie (błąd = kontener nie wstaje)."""
 
     @asynccontextmanager
@@ -94,7 +95,9 @@ def create_app(engine: Engine | None = None, upstream_url: str | None = None, ht
     app.include_router(create_gateway_router(os.environ.get("PG_UPSTREAM_URL", "") if upstream_url is None else upstream_url,
                                              http_client_factory,
                                              (os.environ.get("PG_ALLOW_BINARY", "").lower() in ("1", "true", "yes")
-                                              if allow_binary is None else allow_binary)))
+                                              if allow_binary is None else allow_binary),
+                                             (os.environ.get("PG_BLOCK_ON_RESIDUE", "").lower() in ("1", "true", "yes")
+                                              if block_on_residue is None else block_on_residue)))
 
     @app.middleware("http")
     async def limit_body(request: Request, call_next):
@@ -171,7 +174,8 @@ def create_app(engine: Engine | None = None, upstream_url: str | None = None, ht
     @app.get("/health")
     def health():
         eng = app.state.engine
-        return {"status": "ok", "ner": "on" if eng.ner_enabled else "off", "profile": getattr(eng, "profile", "docs")}
+        return {"status": "ok", "ner": "on" if eng.ner_enabled else "off", "profile": getattr(eng, "profile", "docs"),
+                "verifier": "on" if getattr(eng, "verifier_enabled", False) else "off"}
 
     app.add_middleware(BodyLimit, limit_fn=lambda: (app.state.engine.max_chars * 6 + 4096) if app.state.engine else None)
     return app
