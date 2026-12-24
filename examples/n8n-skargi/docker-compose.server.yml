@@ -1,0 +1,25 @@
+# Bramka obok istniejącego n8n (osobny projekt compose, nie rusza kontenerów n8n).
+# Użycie (root na serwerze):  N8N_NETWORK=<nazwa_sieci_n8n> docker compose -p pg-skargi -f docker-compose.server.yml up -d --build
+# Katalog bazowy: sklonowane repo privacy-gateway (build: ../..).
+services:
+  privacy-gateway:
+    build: ../..
+    image: privacy-gateway:server
+    container_name: privacy-gateway
+    environment:
+      PG_NER: "on"
+      PG_PROFILE: "docs"
+      PG_UPSTREAM_URL: "https://api.anthropic.com"
+      PG_TTL: "600"
+      PG_MAX_CHARS: "50000"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    restart: unless-stopped
+    networks: [n8n]        # brak publikowanych portów: tylko n8n w tej sieci ma dostęp
+networks:
+  n8n:
+    external: true
+    name: ${N8N_NETWORK:?ustaw N8N_NETWORK}
