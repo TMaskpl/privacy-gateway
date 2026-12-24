@@ -20,6 +20,8 @@ _FQDN = re.compile(rf"(?<![\w.@-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{{0,61}}[A-Za-z0-
 _SYSLOG_HOST = re.compile(r"(?m)^[A-Z][a-z]{2} {1,2}\d{1,2} \d\d:\d\d:\d\d ([\w.-]{1,63})")
 _ISO_HOST = re.compile(r"(?m)^\d{4}-\d\d-\d\dT[\d:.]{6,16}(?:Z|[+-]\d\d:?\d\d)? ([\w.-]{1,63})")
 _HOST_KV = re.compile(r"(?i)\bhost(?:name)?=([\w.-]{2,63})")
+_HOST_HEADER = re.compile(r"(?im)^host:[ \t]*([\w.-]{2,63})(?::\d{1,5})?[ \t]*$")
+_UPID = re.compile(r"\bUPID:([\w.-]{2,63}):")
 
 # Nazwa klucza z dowolnym prefiksem/sufiksem (DB_PASSWORD, client_secret, authToken, access_token), potem separator.
 _KEY = (r"(?i)(?<![A-Za-z0-9])[\w-]{0,30}?(?:password|passwd|passphrase|pwd|secret|token|api[_-]?key|apikey|credentials?|"
@@ -97,7 +99,7 @@ def detect_logs(text: str, dictionary: Dictionary | None = None) -> list[Span]:
     for rx in (_FQDN,):
         for m in rx.finditer(text):
             add("HOST", m)
-    for rx in (_SYSLOG_HOST, _ISO_HOST, _HOST_KV):
+    for rx in (_SYSLOG_HOST, _ISO_HOST, _HOST_KV, _HOST_HEADER, _UPID):
         for m in rx.finditer(text):
             add("HOST", m, 1)
     for rx, group in _SECRETS:

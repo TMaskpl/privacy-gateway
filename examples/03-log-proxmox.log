@@ -1,0 +1,6 @@
+Dec 24 05:02:44 pve-node1 sshd[2211]: Failed password for jkowalski from 203.0.113.9 port 51122 ssh2
+Dec 24 05:02:51 pve-node1 pvedaemon[881]: <root@pam> starting task UPID:pve-node1:0000:vzdump:101: user=backup@pbs
+Dec 24 05:03:10 pve-node1 pveproxy[912]: authentication failure; rhost=198.51.100.23 user=anna.nowak@pve msg=bad password
+Dec 24 05:04:02 srv-db01 kernel: eth0: link up, mac 52:54:00:ab:cd:ef, gateway 10.20.30.1
+Dec 24 05:05:15 srv-app01 app[77]: connect to db.firma-klienta.pl:5432 password=Tajne!Haslo99 token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abcDEF123xyz
+Dec 24 05:06:00 srv-app01 app[77]: mail wysłany do biuro@firma-klienta.pl, klient Janusz Mazur, tel. 698 111 222

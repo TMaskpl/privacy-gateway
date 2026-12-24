@@ -78,3 +78,9 @@ def test_logs_detectors_linear_time():
         t0 = time.perf_counter()
         detect_logs(text)
         assert time.perf_counter() - t0 < 1.5, text[:20]
+
+
+def test_proxmox_upid_node_and_http_host_header():
+    text = "task UPID:pve-node1:0000A1:vzdump:101: ok\nHost: srv-db01\n"
+    found = {(s.category, s.text(text)) for s in detect_logs(text)}
+    assert ("HOST", "pve-node1") in found and ("HOST", "srv-db01") in found

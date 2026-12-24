@@ -43,6 +43,8 @@ Port jest wystawiony tylko na `127.0.0.1`. Mapowanie token → oryginał leży *
 (`PG_TTL`, domyślnie 3600 s od ostatniego użycia sesji). Kontener działa jako użytkownik nie-root, z systemem plików
 tylko do odczytu, bez uprawnień (`cap_drop: ALL`) i bez żadnych połączeń sieciowych w runtime.
 
+Przykłady (pismo klienta, CV, log) i integracje z własnymi aplikacjami: [docs/Przyklady-i-integracja.md](docs/Przyklady-i-integracja.md).
+
 ## Profile
 
 - **`docs`** (domyślny): dokumenty, maile, zgłoszenia. Imiona, nazwiska, adresy i identyfikatory.
