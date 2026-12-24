@@ -1,0 +1,20 @@
+services:
+  privacy-gateway:
+    build: .
+    image: privacy-gateway:dev
+    ports:
+      - "127.0.0.1:${PG_PORT:-8088}:8088"
+    environment:
+      PG_NER: "on"
+      PG_PROFILE: "${PG_PROFILE:-docs}"
+      PG_UPSTREAM_URL: "${PG_UPSTREAM_URL:-}"
+      PG_MIN_SCORE: "${PG_MIN_SCORE:-0.9}"
+      PG_TTL: "3600"
+      PG_MAX_CHARS: "200000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

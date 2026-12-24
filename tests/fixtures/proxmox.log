@@ -1,0 +1,7 @@
+Dec 24 04:50:01 srv-app01 pvestatd[1234]: got timeout
+Dec 24 04:51:12 srv-app01 dnsmasq-dhcp[882]: DHCPACK(vmbr1) 10.10.53.77 bc:24:11:76:64:33 laptop-biuro
+Dec 24 05:02:44 srv-app01 sshd[2211]: Failed password for jkowalski from 203.0.113.9 port 51122 ssh2
+Dec 24 05:02:50 srv-app01 sshd[2211]: Accepted publickey for root from 10.254.0.1 port 40022 ssh2
+Dec 24 05:10:00 srv-app01 pveproxy[991]: authentication failure; rhost=203.0.113.9 user=anowak@pam
+Dec 24 05:15:31 srv-app01 backup[77]: curl -H "Authorization: Bearer abcdef0123456789abcdef" https://pbs.firma.pl:8007/api2/json
+Dec 24 05:20:00 srv-app01 cron[5]: notify jan.nowak@firma.pl pid 123456789 finished

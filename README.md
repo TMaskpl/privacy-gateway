@@ -1,0 +1,158 @@
+# Privacy Gateway
+
+Lokalna anonimizacja polskich danych osobowych **przed** wysłaniem tekstu do modelu zewnętrznego.
+Działa offline, w jednym kontenerze, z API i CLI. Dane wykrywa lokalnie (reguły z sumami kontrolnymi + lekki model NER),
+zamienia je na spójne tokeny (`OSOBA_001`, `PESEL_001`…), a odpowiedź modelu można odtworzyć do oryginału.
+
+> Status: v0.2 — rdzeń osobowy, profil `logs`, podgląd w przeglądarce i bramka zgodna z OpenAI API.
+
+English summary: a self-hosted container that detects Polish personal data (names, addresses, PESEL, NIP, IBAN, phone, e-mail)
+and, in the `logs` profile, IPs, MACs, hostnames, secrets and logins; replaces them with consistent tokens before text goes to
+an external LLM, and restores the originals in the answer. Offline at runtime, CPU only, no guarantee of 100% recall.
+
+## Co wykrywa
+
+| Kategoria | Metoda | Token |
+|---|---|---|
+| Imię i nazwisko | model NER (HerBERT PII) | `OSOBA_001` |
+| Adres | model NER | `ADRES_001` |
+| PESEL, NIP, REGON, IBAN (PL), karta płatnicza, numer dowodu | regex + suma kontrolna | `PESEL_001`, `NIP_001`, … |
+| Telefon, e-mail | regex | `TELEFON_001`, `EMAIL_001` |
+| Data urodzenia (po „ur.”, „data urodzenia”) | regex z kontekstem | `DATA_001` |
+| Adres IPv4 / IPv6, MAC *(profil `logs`)* | regex + walidacja `ipaddress` | `IP_001`, `IPV6_001`, `MAC_001` |
+| Nazwa hosta (FQDN, pole hosta w syslog, `host=`, słownik) *(profil `logs`)* | regex + słownik klienta | `HOST_001` |
+| Sekrety: hasła, tokeny, JWT, `Bearer`, klucze AWS/GitHub, `user:hasło@` w URL, klucze prywatne *(profil `logs`)* | regex | `SEKRET_001` |
+| Loginy (`user=`, `for … from`, `login:`; bez kont systemowych) *(profil `logs`)* | regex | `LOGIN_001` |
+| Dowolne nazwy ze słownika klienta (`mask:`) | słownik | `NAZWA_001` |
+
+## Szybki start (Docker)
+
+```bash
+docker compose up -d --build          # buduje obraz, pobiera model z weryfikacją SHA-256
+curl -s localhost:8088/health         # {"status":"ok","ner":"on"}
+
+curl -s -X POST localhost:8088/anonymize -H 'content-type: application/json' \
+  -d '{"text":"Jan Kowalski, PESEL 44051401359, tel. 600 100 200, ul. Kwiatowa 15/3, Katowice"}'
+# {"text":"OSOBA_001, PESEL PESEL_001, tel. TELEFON_001, ADRES_001","session_id":"…","report":{…}}
+
+curl -s -X POST localhost:8088/restore -H 'content-type: application/json' \
+  -d '{"text":"Skontaktuj się z OSOBA_001","session_id":"<session_id z poprzedniej odpowiedzi>"}'
+```
+
+Port jest wystawiony tylko na `127.0.0.1`. Mapowanie token → oryginał leży **wyłącznie w pamięci** kontenera
+(`PG_TTL`, domyślnie 3600 s od ostatniego użycia sesji). Kontener działa jako użytkownik nie-root, z systemem plików
+tylko do odczytu, bez uprawnień (`cap_drop: ALL`) i bez żadnych połączeń sieciowych w runtime.
+
+## Profile
+
+- **`docs`** (domyślny): dokumenty, maile, zgłoszenia. Imiona, nazwiska, adresy i identyfikatory.
+- **`logs`** (`PG_PROFILE=logs` lub `pg anonymize --profile logs`): dodatkowo IP, MAC, hosty, sekrety i loginy; goły ciąg
+  9 cyfr nie jest telefonem (PID-y i liczniki zostają), telefon musi mieć prefiks `+48`, separatory lub nawiasy.
+
+Przykład przed i po (profil `logs`):
+
+```text
+Dec 24 05:02:44 srv-app01 sshd[2211]: Failed password for jkowalski from 203.0.113.9 port 51122
+Dec 24 05:02:44 HOST_001 sshd[2211]: Failed password for LOGIN_001 from IP_001 port 51122
+```
+
+Słownik klienta (`PG_DICTIONARY=/etc/pg/dictionary.yaml`):
+
+```yaml
+ignore: [Hermes]        # słowa, których NER nie ma uznawać za osoby
+hosts: [srv-web, srv-db01] # zawsze HOST
+mask: [ProjektOrion]    # zawsze NAZWA
+```
+
+## Podgląd w przeglądarce
+
+Otwórz `http://localhost:8088/`. Wklejasz tekst, widzisz oryginał z zaznaczeniami i wersję oczyszczoną. Trafienia modelu NER
+z wynikiem poniżej `PG_MIN_SCORE` (domyślnie 0,9) są oznaczone jako **niepewne**: przycisk „Kopiuj oczyszczony tekst” jest
+zablokowany, dopóki każde z nich nie zostanie potwierdzone. Strona nie ładuje zasobów zewnętrznych (CSP `default-src 'self'`),
+a serwer nie zapisuje oryginału.
+
+## Bramka zgodna z OpenAI API
+
+Ustaw `PG_UPSTREAM_URL` (np. `https://api.openai.com`) i skieruj swoje narzędzie na `http://localhost:8088/v1`:
+
+```bash
+curl -s localhost:8088/v1/chat/completions -H "Authorization: Bearer $OPENAI_API_KEY" -H 'content-type: application/json' \
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Napisz mail do Jana Kowalskiego, PESEL 44051401359"}]}'
+```
+
+Bramka anonimizuje wszystkie teksty w żądaniu (`messages`, w tym `name` i argumenty wywołań narzędzi, oraz `tools`, `metadata`,
+`prediction`, `stop`, `response_format`, `user` i klucze słowników), wysyła do upstream i odtwarza tokeny w odpowiedzi.
+Pola spoza listy znanych pól dają HTTP 400 `unsupported_field`. Sesja z oryginałami jest kasowana po każdym żądaniu. Klucz API przechodzi w nagłówku i nie jest zapisywany. **To jedyny tryb, w którym
+kontener łączy się z siecią.** Ograniczenia: brak strumieniowania (`stream=true` → HTTP 400), obrazy, audio i pliki dają HTTP 400
+`binary_content_not_supported` (świadomie przepuścisz je przez `PG_ALLOW_BINARY=1`, wtedy nie są analizowane), błąd anonimizacji lub NER blokuje wysyłkę (HTTP 503), błąd upstream daje HTTP 502.
+
+### Zmienne środowiskowe
+
+| Zmienna | Domyślnie | Znaczenie |
+|---|---|---|
+| `PG_PROFILE` | `docs` | `docs` lub `logs` |
+| `PG_MIN_SCORE` | `0.9` | próg „niepewne” dla trafień NER w podglądzie |
+| `PG_ALLOW_BINARY` | — | `1` przepuszcza obrazy/audio/pliki w bramce bez analizy (ryzyko wycieku) |
+| `PG_UPSTREAM_URL` | — | adres upstream bramki (puste = bramka wyłączona, HTTP 503) |
+| `PG_NER` | `on` | `off` = tylko reguły (bez imion, nazwisk, adresów); musi być wybrane jawnie |
+| `PG_MODEL_DIR` | `models/herbert-pii` (w obrazie `/models/herbert-pii`) | katalog z wagami |
+| `PG_TTL` | `3600` | czas życia sesji w sekundach |
+| `PG_MAX_CHARS` | `200000` | maksymalna długość tekstu (większy → HTTP 413) |
+| `PG_MAX_SESSIONS` | `1000` | maks. liczba równoczesnych sesji (powyżej → HTTP 429) |
+| `PG_DICTIONARY` | — | plik YAML słownika klienta: `ignore`, `hosts`, `mask` (patrz wyżej; w compose zamontuj plik i ustaw zmienną) |
+
+Gdy `PG_NER=on`, a model jest niedostępny, serwis **nie startuje** (a błąd w trakcie pracy daje HTTP 503). Tekst nigdy
+nie jest po cichu przepuszczany bez sprawdzenia.
+
+## CLI
+
+```bash
+pip install -e .                        # lub: uv pip install -e .
+python scripts/fetch_models.py          # wagi do models/herbert-pii/
+pg anonymize raport.log -o czysty.log --map mapa.json   # mapa zawiera dane wrażliwe (plik 0600)
+pg restore odpowiedz.txt --map mapa.json
+pg anonymize raport.log --no-ner        # tylko reguły
+```
+
+## Zmierzone zasoby (Docker, Apple Silicon)
+
+- Rozmiar obrazu: 673 MB.
+- RAM kontenera w spoczynku z załadowanym modelem: ok. 254 MiB.
+- Czas wykrywania: kilka milisekund na krótką linię (CPU).
+
+## Skuteczność i granice
+
+Wyniki `python scripts/eval_recall.py` (korpus syntetyczny, 233 próbki, ziarno 7):
+
+| Kategoria | Czułość (znaki) | Precyzja |
+|---|---|---|
+| PESEL, NIP, REGON, IBAN, karta, e-mail, telefon, adres, imię i nazwisko | 1,000 | 0,99–1,00 |
+
+**Nie traktuj tych liczb jako gwarancji.** Korpus jest mały i syntetyczny, a model NER był trenowany na podobnych
+zdaniach, więc wynik jest zawyżony. Na prawdziwych dokumentach czułość będzie niższa i trzeba ją zmierzyć na własnych,
+niezależnych danych klienta.
+
+- **Żaden detektor nie wykrywa 100%.** Dla danych szczególnie wrażliwych używaj podglądu i ręcznej akceptacji.
+- **Identyfikatory o ścisłej strukturze** (PESEL, NIP, REGON, IBAN, karta, dowód) są wykrywane regułami z sumą kontrolną:
+  numer z błędną sumą nie jest maskowany.
+- **Imiona, nazwiska, adresy** wykrywa model NER (HerBERT PII). W M1 różne formy tej samej osoby
+  („Jan Kowalski”, „Jana Kowalskiego”) dostają **osobne tokeny**; spójność po lematyzacji nie jest zaimplementowana.
+- **Loginy** typu `jkowalski` oraz nazwy użytkowników w logach nie są wykrywane w M1.
+- **Pseudonimizacja to nie anonimizacja w rozumieniu RODO**: mapowanie token → oryginał istnieje (tylko w pamięci
+  kontenera, z wygasaniem), a odpowiedź modelu można odtworzyć.
+- Gołe ciągi 9 cyfr są traktowane jako telefon, więc w logach mogą być maskowane numery PID itp. (nadmiar, nie wyciek).
+- REGON 9-cyfrowy jest rozpoznawany tylko po słowie „REGON”.
+- **Nie są wykrywane** (przechodzą jawnie): PESEL zapisany grupami ze spacjami (`44 05 14 01 359`), data urodzenia słownie
+  („1 lutego 1980”) lub po skrócie „DOB”, numer dowodu małymi literami.
+- Odtwarzanie (`restore`) zamienia każdy **znany** token, także gdy w odpowiedzi modelu jest sklejony z tekstem. Token, który
+  został wydany w sesji i pojawi się ponownie w kolejnym wejściu jako zwykły tekst, też zostanie odtworzony (celowo).
+- `session_id` działa jak hasło (128 bitów): kto go zna, może odtworzyć oryginały i przedłuża czas życia sesji. Nie loguj go.
+- `pg anonymize --map` zapisuje mapowanie (dane wrażliwe) na dysk, tylko na jawne żądanie, z uprawnieniami 0600.
+
+## Autorzy
+
+Daniel Niemczok <biuro@tmask.pl> (TMaskPL) — wspólnie z Claude (Anthropic).
+
+## Licencje
+
+Kod: MIT. Model NER pobierany osobno (CC-BY-4.0), zob. `NOTICE`.

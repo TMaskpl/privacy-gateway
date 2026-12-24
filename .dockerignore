@@ -1,0 +1,9 @@
+.git
+.venv
+.superpowers
+models
+spike
+tests
+__pycache__
+*.pyc
+.pytest_cache

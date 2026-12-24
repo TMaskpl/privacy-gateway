@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Gateway — podgląd</title>
+<style>
+  :root { --ink:#16222a; --muted:#5c6b73; --line:#d5dde1; --bg:#f6f8f9; --ok:#1d7a4b; --warn:#a85d00; --accent:#0b5c5e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); background:#fff; }
+  h1 { font-size:1.15rem; margin:0; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:.9rem; }
+  main { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:16px 24px; }
+  @media (max-width: 800px) { main { grid-template-columns:1fr; } }
+  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+  h2 { font-size:.95rem; margin:0 0 8px; }
+  textarea, .pane { width:100%; min-height:260px; font:14px/1.5 ui-monospace, Menlo, Consolas, monospace; border:1px solid var(--line);
+    border-radius:6px; padding:8px; white-space:pre-wrap; overflow-wrap:anywhere; background:#fff; color:var(--ink); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  button { min-height:44px; padding:0 16px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; font:inherit; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible { outline:3px solid #2dd4c7; outline-offset:2px; }
+  mark { background:#f7e04a; color:var(--ink); border-radius:3px; padding:0 2px; }
+  mark.uncertain { background:#ffd8a8; outline:2px dashed var(--warn); }
+  #hits { list-style:none; margin:8px 0 0; padding:0; }
+  #hits li { display:flex; gap:8px; align-items:center; min-height:44px; border-top:1px solid var(--line); flex-wrap:wrap; }
+  .chip { font-size:.8rem; border:1px solid var(--line); border-radius:999px; padding:0 8px; background:var(--bg); }
+  .warn { color:var(--warn); font-weight:600; }
+  #status { color:var(--muted); font-size:.9rem; }
+  #banner { margin:0 24px; padding:8px 12px; border-radius:6px; display:none; }
+  #banner.err { display:block; background:#fde8e8; color:#8a1c1c; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Privacy Gateway — podgląd przed wysłaniem</h1>
+  <p>Tekst jest przetwarzany lokalnie na tym serwerze i nie jest zapisywany. Żaden detektor nie wykrywa 100% danych — sprawdź wynik.</p>
+</header>
+<div id="banner" role="alert"></div>
+<main>
+  <section>
+    <h2>Oryginał</h2>
+    <textarea id="src" spellcheck="false" aria-label="Tekst oryginalny" placeholder="Wklej tekst do oczyszczenia"></textarea>
+    <div class="row"><button id="run">Sprawdź</button><span id="status"></span></div>
+    <h2 style="margin-top:12px">Wykryte dane</h2>
+    <div id="hl" class="pane" style="min-height:120px" aria-label="Oryginał z zaznaczeniami"></div>
+    <ul id="hits"></ul>
+  </section>
+  <section>
+    <h2>Tekst oczyszczony</h2>
+    <div id="out" class="pane" aria-live="polite"></div>
+    <div class="row">
+      <label><input type="checkbox" id="ack"> Przejrzałem oryginał i wynik, nic nie zostało pominięte</label>
+    </div>
+    <div class="row">
+      <button id="copy" class="secondary" disabled>Kopiuj oczyszczony tekst</button>
+      <span id="gate" class="warn"></span>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { chars: [], out: "", spans: [], checked: {} };
+  function cut(a, b) { return state.chars.slice(a, b).join(""); } // offsety z API to punkty kodowe, nie jednostki UTF-16
+
+  function banner(msg) { var b = $("banner"); b.textContent = msg || ""; b.className = msg ? "err" : ""; }
+
+  function renderHighlight() {
+    var hl = $("hl"); hl.textContent = "";
+    var pos = 0;
+    state.spans.forEach(function (s, i) {
+      hl.appendChild(document.createTextNode(cut(pos, s.start)));
+      var m = document.createElement("mark");
+      m.textContent = cut(s.start, s.end);
+      m.title = s.category + " → " + s.token;
+      if (s.uncertain) m.className = "uncertain";
+      hl.appendChild(m);
+      pos = s.end;
+    });
+    hl.appendChild(document.createTextNode(cut(pos)));
+  }
+
+  function renderHits() {
+    var ul = $("hits"); ul.textContent = "";
+    state.spans.forEach(function (s, i) {
+      var li = document.createElement("li");
+      var chip = document.createElement("span"); chip.className = "chip"; chip.textContent = s.category;
+      var tok = document.createElement("span"); tok.textContent = cut(s.start, s.end) + " → " + s.token;
+      li.appendChild(chip); li.appendChild(tok);
+      if (s.uncertain) {
+        var warn = document.createElement("span"); warn.className = "warn";
+        warn.textContent = "niepewne (" + Math.round(s.score * 100) + "%)";
+        var label = document.createElement("label");
+        var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!state.checked[i];
+        cb.addEventListener("change", function () { state.checked[i] = cb.checked; gate(); });
+        label.appendChild(cb); label.appendChild(document.createTextNode(" sprawdziłem"));
+        li.appendChild(warn); li.appendChild(label);
+      }
+      ul.appendChild(li);
+    });
+  }
+
+  function gate() {
+    var pending = state.spans.filter(function (s, i) { return s.uncertain && !state.checked[i]; }).length;
+    var ack = $("ack").checked;
+    $("copy").disabled = !state.out || pending > 0 || !ack;
+    $("gate").textContent = pending > 0 ? "Potwierdź " + pending + " niepewne trafienia, aby skopiować."
+      : (state.out && !ack ? "Potwierdź przejrzenie tekstu, aby skopiować." : "");
+  }
+
+  function reset() {
+    state = { chars: [], out: "", spans: [], checked: {} };
+    $("ack").checked = false; $("out").textContent = ""; $("hl").textContent = ""; $("hits").textContent = "";
+    $("status").textContent = ""; gate();
+  }
+  $("ack").addEventListener("change", gate);
+  $("src").addEventListener("input", reset); // zmiana oryginału unieważnia stary wynik i potwierdzenia
+
+  $("run").addEventListener("click", function () {
+    var text = $("src").value; banner(""); reset(); $("status").textContent = "Przetwarzam…";
+    fetch("/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text }) })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, b: b }; }); })
+      .then(function (res) {
+        if (!res.ok) { throw new Error(res.b && res.b.detail || "error"); }
+        state = { chars: Array.from(text), out: res.b.text, spans: res.b.spans, checked: {} };
+        $("out").textContent = state.out; $("status").textContent = state.spans.length + " trafień";
+        renderHighlight(); renderHits(); gate();
+      })
+      .catch(function (e) { $("status").textContent = ""; reset(); banner("Błąd: " + e.message + " (tekst nie został oczyszczony — nie wysyłaj go dalej)."); });
+  });
+
+  $("copy").addEventListener("click", function () {
+    if (!window.isSecureContext || !navigator.clipboard) { banner("Kopiowanie wymaga HTTPS lub localhost. Zaznacz tekst oczyszczony ręcznie."); return; }
+    navigator.clipboard.writeText(state.out).then(function () { $("status").textContent = "Skopiowano."; });
+  });
+})();
+</script>
+</body>
+</html>
