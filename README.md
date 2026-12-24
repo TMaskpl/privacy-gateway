@@ -8,7 +8,7 @@ zamienia je na spójne tokeny (`OSOBA_001`, `PESEL_001`…), a odpowiedź modelu
 
 > Status: v0.2 — rdzeń osobowy, profil `logs`, podgląd w przeglądarce, bramka zgodna z OpenAI API, opcjonalny weryfikator (drugi model), dziennik audytowy i blokada przy podejrzeniu.
 
-**Spis treści:** [Szybki start](#szybki-start-docker) · [Jak to działa](#jak-to-działa) · [Architektura i technologie](#architektura-i-technologie) · [Podgląd w przeglądarce](#podgląd-w-przeglądarce) · [Bramka OpenAI](#bramka-zgodna-z-openai-api) · [Weryfikator](#weryfikator-i-blokada-opcjonalne) · [Bezpieczeństwo](#bezpieczeństwo) · [Skuteczność i granice](#skuteczność-i-granice)
+**Spis treści:** [Szybki start](#szybki-start-docker) · [Jak to działa](#jak-to-działa) · [Architektura i technologie](#architektura-i-technologie) · [Podgląd w przeglądarce](#podgląd-w-przeglądarce) · [Bramka OpenAI](#bramka-zgodna-z-openai-api) · [Weryfikator](#weryfikator-i-blokada-opcjonalne) · [Bezpieczeństwo](#bezpieczeństwo) · [Platformy](#obsługiwane-platformy) · [Skuteczność i granice](#skuteczność-i-granice)
 
 English summary: a self-hosted container that detects Polish personal data (names, addresses, PESEL, NIP, IBAN, phone, e-mail)
 and, in the `logs` profile, IPs, MACs, hostnames, secrets and logins; replaces them with consistent tokens before text goes to
@@ -195,6 +195,17 @@ pg anonymize raport.log -o czysty.log --map mapa.json   # mapa zawiera dane wra�
 pg restore odpowiedz.txt --map mapa.json
 pg anonymize raport.log --no-ner        # tylko reguły
 ```
+
+## Obsługiwane platformy
+
+| Platforma | Status | Uwagi |
+|---|---|---|
+| Linux x86_64 (amd64) | sprawdzone | działa na serwerze produkcyjnym (VM, procesor bez `x86-64-v2`); dlatego zależność `numpy<2` |
+| macOS Apple Silicon (arm64), Docker Desktop | sprawdzone | test dymny, przykłady i obraz z weryfikatorem |
+| Linux arm64 (np. serwery ARM) | nie sprawdzone | powinno działać: obraz bazowy i zależności mają paczki dla arm64 |
+| Windows (Docker Desktop), Raspberry Pi | nie sprawdzone | |
+
+Obraz budujesz lokalnie (`docker compose up -d --build`); Docker wybiera architekturę hosta. Gotowego, wieloarchitekturowego obrazu w rejestrze na razie nie publikujemy. Wagi modeli są niezależne od procesora, a do działania wystarcza CPU (bez karty graficznej). Na starszych procesorach x86 czas odpowiedzi może być dłuższy, nie został zmierzony.
 
 ## Zmierzone zasoby (Docker, Apple Silicon)
 
