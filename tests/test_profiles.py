@@ -53,7 +53,7 @@ def test_from_env_profile_default_and_logs():
 
 def test_health_reports_profile():
     c = TestClient(create_app(eng("logs")))
-    assert c.get("/health").json() == {"status": "ok", "ner": "off", "profile": "logs"}
+    assert c.get("/health").json() == {"status": "ok", "ner": "off", "profile": "logs", "verifier": "off"}
 
 
 def test_logs_roundtrip_consistent_tokens():
