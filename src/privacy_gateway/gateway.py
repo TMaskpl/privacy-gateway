@@ -8,6 +8,7 @@ dopóki anonimizacja nie zakończy się powodzeniem (fail-closed). Pola spoza bi
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -78,43 +79,65 @@ def create_gateway_router(upstream_url: str, client_factory: Callable[[], httpx.
 
     @router.post("/v1/chat/completions")
     def chat_completions(body: ChatIn, request: Request):
+        t0 = time.monotonic()
+        audit = request.app.state.audit
+        ev: dict = {"endpoint": "/v1/chat/completions", "client": request.client.host if request.client else None}
+
+        def done(resp: JSONResponse, error: str | None = None) -> JSONResponse:
+            if audit:
+                ev.update(status=resp.status_code, ms=round((time.monotonic() - t0) * 1000))
+                if error:
+                    ev["error"] = error
+                audit.write(ev)
+            return resp
+
         if not base:
-            return _err(503, "gateway_not_configured")
+            return done(_err(503, "gateway_not_configured"), "gateway_not_configured")
         if body.stream:
-            return _err(400, "stream_not_supported")
+            return done(_err(400, "stream_not_supported"), "stream_not_supported")
         payload = {"messages": body.messages, **(body.model_extra or {})}
         if any(k not in ALLOWED_FIELDS for k in payload):
-            return _err(400, "unsupported_field")
+            return done(_err(400, "unsupported_field"), "unsupported_field")
+        ev["received"] = payload
         engine = request.app.state.engine
         sid = engine.anonymize("").session_id  # jedna sesja na żądanie: spójne tokeny w całej rozmowie
         try:
             total = 0
+            report: dict[str, int] = {}
 
             def anon(s: str) -> str:
                 nonlocal total
                 total += len(s)
                 if total > engine.max_chars:
                     raise InputTooLarge("input_too_large")
-                return engine.anonymize(s, sid).text
+                r = engine.anonymize(s, sid)
+                for k, v in r.report.items():
+                    report[k] = report.get(k, 0) + v
+                return r.text
 
             try:
                 safe = _walk(payload, anon, allow_binary)
             except BadRequest as exc:
-                return _err(400, exc.detail)
+                return done(_err(400, exc.detail), exc.detail)
+            ev["report"] = report
+            ev["sent_upstream"] = safe
             headers = {"content-type": "application/json"}
             if auth := request.headers.get("authorization"):
                 headers["authorization"] = auth
             try:
                 with factory() as client:
                     resp = client.post(f"{base}/v1/chat/completions", json=safe, headers=headers)
+                ev["upstream_status"] = resp.status_code
                 if resp.status_code != 200:
-                    return _err(502, "upstream_error")
+                    return done(_err(502, "upstream_error"), "upstream_error")
                 data = resp.json()
             except (httpx.HTTPError, ValueError):
-                return _err(502, "upstream_error")
+                return done(_err(502, "upstream_error"), "upstream_error")
+            ev["upstream_reply"] = data
             if isinstance(data, dict) and "choices" in data:
-                data["choices"] = _walk(data["choices"], lambda s: engine.restore(s, sid), True)
-            return JSONResponse(data)
+                data = {**data, "choices": _walk(data["choices"], lambda s: engine.restore(s, sid), True)}
+            ev["returned_restored"] = data
+            return done(JSONResponse(data))
         finally:
             engine.discard(sid)  # oryginały nie zostają w pamięci po zakończeniu żądania
 

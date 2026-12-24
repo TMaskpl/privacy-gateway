@@ -11,9 +11,15 @@ services:
       PG_MIN_SCORE: "${PG_MIN_SCORE:-0.9}"
       PG_TTL: "3600"
       PG_MAX_CHARS: "200000"
+      TZ: "Europe/Warsaw"
+      PG_LOG_DIR: "/logs"                      # dziennik audytowy; usuń tę linię, aby go wyłączyć
+      PG_LOG_CONTENT: "${PG_LOG_CONTENT:-full}"  # full = także oryginały (dane osobowe!), masked = tylko tokeny
+      PG_LOG_RETENTION_DAYS: "${PG_LOG_RETENTION_DAYS:-30}"
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      - ./logs:/logs                           # pliki logs/YYYYMMDD.log na hoście
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

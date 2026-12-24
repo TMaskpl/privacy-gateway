@@ -12,8 +12,14 @@ services:
       PG_UPSTREAM_URL: "https://api.anthropic.com"
       PG_TTL: "600"
       PG_MAX_CHARS: "50000"
+      TZ: "Europe/Warsaw"
+      PG_LOG_DIR: "/logs"
+      PG_LOG_CONTENT: "${PG_LOG_CONTENT:-full}"
+      PG_LOG_RETENTION_DAYS: "30"
     read_only: true
     tmpfs: [/tmp]
+    volumes:
+      - ${PG_LOGS_HOST_DIR:-/opt/privacy-gateway/logs}:/logs   # katalog musi być zapisywalny dla uid 10001: mkdir -p ... && chown 10001:10001 ...
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 1g

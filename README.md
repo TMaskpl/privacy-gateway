@@ -90,6 +90,16 @@ Pola spoza listy znanych pól dają HTTP 400 `unsupported_field`. Sesja z orygin
 kontener łączy się z siecią.** Ograniczenia: brak strumieniowania (`stream=true` → HTTP 400), obrazy, audio i pliki dają HTTP 400
 `binary_content_not_supported` (świadomie przepuścisz je przez `PG_ALLOW_BINARY=1`, wtedy nie są analizowane), błąd anonimizacji lub NER blokuje wysyłkę (HTTP 503), błąd upstream daje HTTP 502.
 
+## Dziennik audytowy (opcjonalny)
+
+Gdy ustawisz `PG_LOG_DIR`, bramka zapisuje po jednej linii JSON na zdarzenie do pliku `YYYYMMDD.log` (w compose katalog `./logs` na hoście).
+Linia zawiera czas, endpoint, status, czas obsługi, adres klienta, raport wykryć oraz: **co przyszło** (`received`), **co poszło do modelu**
+(`sent_upstream`), **co model odpowiedział** (`upstream_reply`) i **co odesłano** (`returned_restored`). Nagłówki (klucz API) nie są zapisywane.
+
+> **Uwaga:** tryb `PG_LOG_CONTENT=full` zapisuje także oryginały, czyli dane osobowe. Plik ma prawa 0600, ale sam staje się zbiorem danych
+> osobowych: ogranicz dostęp, ustaw retencję (`PG_LOG_RETENTION_DAYS`, domyślnie 30 dni) i ujmij go w dokumentacji RODO. Tryb `masked`
+> zapisuje tylko postać zanonimizowaną. Wyłączony domyślnie (brak `PG_LOG_DIR` = brak plików).
+
 ### Zmienne środowiskowe
 
 | Zmienna | Domyślnie | Znaczenie |
@@ -98,6 +108,9 @@ kontener łączy się z siecią.** Ograniczenia: brak strumieniowania (`stream=t
 | `PG_MIN_SCORE` | `0.9` | próg „niepewne” dla trafień NER w podglądzie |
 | `PG_ALLOW_BINARY` | — | `1` przepuszcza obrazy/audio/pliki w bramce bez analizy (ryzyko wycieku) |
 | `PG_UPSTREAM_URL` | — | adres upstream bramki (puste = bramka wyłączona, HTTP 503) |
+| `PG_LOG_DIR` | — | katalog dziennika audytowego (puste = wyłączony) |
+| `PG_LOG_CONTENT` | `full` | `full` (z oryginałami) lub `masked` (tylko tokeny) |
+| `PG_LOG_RETENTION_DAYS` | `30` | po ilu dniach usuwać stare pliki |
 | `PG_NER` | `on` | `off` = tylko reguły (bez imion, nazwisk, adresów); musi być wybrane jawnie |
 | `PG_MODEL_DIR` | `models/herbert-pii` (w obrazie `/models/herbert-pii`) | katalog z wagami |
 | `PG_TTL` | `3600` | czas życia sesji w sekundach |

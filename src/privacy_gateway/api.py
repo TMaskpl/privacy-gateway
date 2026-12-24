@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 
 from privacy_gateway.detectors.ner import NerUnavailable
 from privacy_gateway.engine import Engine, InputTooLarge
+from privacy_gateway.audit import AuditLog
 from privacy_gateway.gateway import create_gateway_router
 from privacy_gateway.sessions import SessionLimit, SessionNotFound
 
@@ -77,7 +79,7 @@ def _err(status: int, detail: str) -> JSONResponse:
 
 
 def create_app(engine: Engine | None = None, upstream_url: str | None = None, http_client_factory=None,
-               allow_binary: bool | None = None) -> FastAPI:
+               allow_binary: bool | None = None, audit: AuditLog | None = None) -> FastAPI:
     """Bez przekazanego silnika buduje go ze zmiennych środowiskowych przy starcie (błąd = kontener nie wstaje)."""
 
     @asynccontextmanager
@@ -88,6 +90,7 @@ def create_app(engine: Engine | None = None, upstream_url: str | None = None, ht
 
     app = FastAPI(title="Privacy Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.engine = engine
+    app.state.audit = audit if audit is not None else AuditLog.from_env()
     app.include_router(create_gateway_router(os.environ.get("PG_UPSTREAM_URL", "") if upstream_url is None else upstream_url,
                                              http_client_factory,
                                              (os.environ.get("PG_ALLOW_BINARY", "").lower() in ("1", "true", "yes")
@@ -102,38 +105,52 @@ def create_app(engine: Engine | None = None, upstream_url: str | None = None, ht
             log.error("internal_error %s", type(exc).__name__)
             return _err(500, "internal_error")
 
+    def _audit(request: Request, status: int, error: str, **extra) -> None:
+        if app.state.audit:
+            app.state.audit.write({"endpoint": request.url.path, "status": status, "error": error,
+                                   "client": request.client.host if request.client else None, **extra})
+
     @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, __: RequestValidationError):
+    async def _validation(request: Request, __: RequestValidationError):
+        _audit(request, 422, "invalid_request")
         return _err(422, "invalid_request")  # domyślna odpowiedź FastAPI odsyła przesłaną wartość
 
     @app.exception_handler(BodyTooLarge)
-    async def _body_too_large(_: Request, __: BodyTooLarge):
+    async def _body_too_large(request: Request, __: BodyTooLarge):
+        _audit(request, 413, "input_too_large")
         return _err(413, "input_too_large")
 
     @app.exception_handler(InputTooLarge)
-    async def _too_large(_: Request, __: InputTooLarge):
+    async def _too_large(request: Request, __: InputTooLarge):
+        _audit(request, 413, "input_too_large")
         return _err(413, "input_too_large")
 
     @app.exception_handler(NerUnavailable)
-    async def _ner(_: Request, __: NerUnavailable):
+    async def _ner(request: Request, __: NerUnavailable):
+        _audit(request, 503, "ner_unavailable")
         return _err(503, "ner_unavailable")
 
     @app.exception_handler(SessionNotFound)
-    async def _session(_: Request, __: SessionNotFound):
+    async def _session(request: Request, __: SessionNotFound):
+        _audit(request, 404, "session_not_found")
         return _err(404, "session_not_found")
 
     @app.exception_handler(SessionLimit)
-    async def _limit(_: Request, __: SessionLimit):
+    async def _limit(request: Request, __: SessionLimit):
+        _audit(request, 429, "too_many_sessions")
         return _err(429, "too_many_sessions")
 
     @app.post("/anonymize")
-    def anonymize(body: AnonymizeIn):
+    def anonymize(body: AnonymizeIn, request: Request):
+        t0 = time.monotonic()
         r = app.state.engine.anonymize(body.text, body.session_id)
+        _audit(request, 200, None, received=body.text, masked=r.text, report=r.report, ms=round((time.monotonic() - t0) * 1000))
         return {"text": r.text, "session_id": r.session_id, "report": r.report}
 
     @app.post("/preview")
-    def preview(body: PreviewIn):
+    def preview(body: PreviewIn, request: Request):
         r, hits = app.state.engine.anonymize_detailed(body.text)
+        _audit(request, 200, None, received=body.text, masked=r.text, report=r.report)
         app.state.engine.discard(r.session_id)  # podgląd nie zatrzymuje oryginałów w pamięci
         return {"text": r.text, "spans": hits}
 
@@ -146,8 +163,10 @@ def create_app(engine: Engine | None = None, upstream_url: str | None = None, ht
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
 
     @app.post("/restore")
-    def restore(body: RestoreIn):
-        return {"text": app.state.engine.restore(body.text, body.session_id)}
+    def restore(body: RestoreIn, request: Request):
+        out = app.state.engine.restore(body.text, body.session_id)
+        _audit(request, 200, None, received_tokens=body.text, returned_restored=out)
+        return {"text": out}
 
     @app.get("/health")
     def health():
